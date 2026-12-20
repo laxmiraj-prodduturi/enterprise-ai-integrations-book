@@ -21,3 +21,5 @@ This is a work in progress toward 50 scenarios. The current chapters describe of
 ## About the author
 
 Laxmi Raj Prodduturi is an engineering leader and hands-on AI architect with experience building and scaling enterprise SaaS platforms, distributed systems, and generative AI solutions.
+
+[Connect with me on LinkedIn](https://www.linkedin.com/in/laxmirajreddy/)
