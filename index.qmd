@@ -12,6 +12,7 @@ Each chapter begins with a measurable business problem, examines a straightforwa
 | --- | --- | --- |
 | [01 — AI-Powered Ticket Triage and Routing](chapters/01-ticket-triage.qmd) | Customer support automation | Unfamiliar inputs, model agreement, novelty detection, human escalation |
 | [02 — RAG Answer Bot over the Help Center](chapters/02-rag-help-center.qmd) | Knowledge-grounded support | Stale content, retrieval conflicts, grounding checks, abstention |
+| [03 — Refund Agent with Write Access](chapters/03-refund-agent.qmd) | Agentic refunds | Tool authorization, policy enforcement, human approval, final-state evaluation |
 
 ## About this edition
 

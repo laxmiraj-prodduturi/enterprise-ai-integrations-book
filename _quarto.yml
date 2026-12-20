@@ -13,6 +13,7 @@ book:
     - index.qmd
     - chapters/01-ticket-triage.qmd
     - chapters/02-rag-help-center.qmd
+    - chapters/03-refund-agent.qmd
   sidebar:
     style: docked
     search: true
