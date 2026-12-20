@@ -1,0 +1,15 @@
+/*-- scss:defaults --*/
+$primary: #17485d;
+$body-color: #202a33;
+$link-color: #176681;
+$font-family-sans-serif: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+$headings-font-weight: 650;
+
+/*-- scss:rules --*/
+p { line-height: 1.72; }
+main h2 { margin-top: 2.25rem; }
+main h3 { margin-top: 1.7rem; }
+blockquote { border-left: 3px solid #7c9aa8; color: #40525d; }
+.table { font-size: 0.92rem; }
+.table th { background: #eaf1f4; }
+pre.sourceCode { border-radius: 0.35rem; }

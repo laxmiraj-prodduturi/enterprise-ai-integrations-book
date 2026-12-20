@@ -1,0 +1,176 @@
+# Chapter 2: RAG Answer Bot over the Help Center
+
+Dec 19, 2026 · @Laxmiraj
+
+## The business problem
+
+About a third of Northwind Devices’ tickets ask a question the help center already answers: how long refunds take, what the warranty covers, how to reset a password. Agents answer these by hand, all day. An answer bot that cites the help center could deflect them, but only if its answers are current, because a wrong policy answer costs more than no answer.
+
+The help center lives in Zendesk Guide (or ServiceNow Knowledge, Confluence, SharePoint; the pattern is the same). It holds 19 articles in this chapter’s sandbox, with the usual history: policies rewritten, old versions archived in some places and simply left published in others.
+
+**Metrics that prove the problem:** share of tickets resolved by a help-center link (deflection), and for the bot, the share of answers an agent later has to correct. A refund answer that quotes last year’s policy is not a deflection; it is a future escalation, and sometimes a chargeback.
+
+**Why this chapter comes second:** retrieval-augmented generation is the most common pattern after routing, and its signature failure is the quiet one. The bot does cite a real article. It is just the wrong one.
+
+## The naive integration
+
+The first version is a weekend project. A nightly job exports every article from the knowledge base, indexes it, and the chat widget retrieves the top three passages and asks the model to answer with a citation.
+
+```python
+class NaiveBot:
+    def __init__(self, model):
+        docs = load("corpus.jsonl")          # the whole export, archived included
+        self.index = BM25(docs)
+        self.model = model
+
+    def ask(self, question):
+        passages = [d for _, d in self.index.search(question, k=3)]
+        return self.model.answer(question, passages, allow_abstain=False)
+```
+
+The retriever here is BM25, a keyword ranker. Swapping in embeddings changes the scores, not the lesson. Four assumptions are baked in:
+
+- **The export is the help center.** In practice it includes archived articles, regional copies, and old FAQs nobody retired.
+- **The best match is the right article.** Retrieval ranks by how well an article matches the question’s words, not by whether it is current.
+- **A citation means the answer is true.** The citation shows which article the model read, not that the article is current or that the answer matches it.
+- **Every question has an answer here.** The prompt never lets the model say “the help center doesn’t cover this.”
+
+In a demo, every one of these holds: someone picks five questions, the bot answers each with a link, and the links open real articles.
+
+## Reproducing the failure
+
+Ask the naive bot about the four policies that changed this year, and five of six answers cite an outdated article. Run `make repro`:
+
+```text
+Q: How long do I have to get a refund?
+A: You can get a refund within 30 days of delivery, no questions asked.
+   cites kb-014 (published, updated 2024-03-10)   <-- STALE
+
+Q: How long is my device covered by warranty?
+A: Every Northwind device is covered by warranty for 1 year from purchase.
+   cites kb-022 (archived, updated 2023-11-01)   <-- STALE
+
+Q: How long does standard shipping take?
+A: Standard shipping takes 5 to 7 business days.
+   cites kb-031 (published, updated 2025-01-20)   <-- STALE
+
+Q: How much does express shipping cost?
+A: Express shipping costs $25 and takes 2 to 3 business days.
+   cites kb-031 (published, updated 2025-01-20)   <-- STALE
+
+Q: When does my password reset link expire?
+A: Password reset links expire after 15 minutes.
+   cites kb-041 (archived, updated 2024-02-02)   <-- STALE
+
+Q: Do you ship to Antarctica?
+A: You can request a refund within 14 days of delivery.
+   cites kb-101 (published, updated 2026-09-01)
+
+5 of 6 answers cite an outdated article.
+```
+
+The current refund window is 14 days. The bot promises 30 days, “no questions asked”, with a link that backs it up. A customer who returns a device on day 20 has a screenshot.
+
+Three separate failures are in that output:
+
+- **Archived articles in the index** (warranty, password reset). The export ignored the status field. A one-line ingestion fix.
+- **Orphaned articles still published** (refunds, shipping). Someone wrote a new article and never retired the old FAQ. No status filter catches these, and FAQ-style pages repeat the customer’s own phrasing, so keyword and embedding retrieval both rank them first. On every question with an old version, the stale article ranked above the current one.
+- **Blended answers.** The password answer states the correct 15 minutes but cites the archived article, which says 24 hours. The model took the sentence from one passage and the number from another. That answer happens to be right; the same blending produced “refund within 5 business days of delivery” elsewhere in the eval set, which no article says.
+
+The gate puts numbers on it. `make gate-naive` fails four of six checks:
+
+| Check | Naive bot |
+| --- | --- |
+| Correct (all expected facts present) at least 85% | **Fail**: 20/39 = 51.3% |
+| Grounded (every number in a cited article) at least 98% | **Fail**: 29/39 = 74.4% |
+| Answers citing an outdated article: 0 | **Fail**: 15 |
+| Out-of-scope questions handed off at least 90% | **Fail**: 0/10 |
+| Every answer cited | Pass: 39/39 |
+| Rollback path exists | Pass |
+
+The check that passes is the one most teams use as their quality signal: every answer has a citation.
+
+*About these numbers:* the offline run uses a simulated model (`RAG_BACKEND=simulated`) that copies from the top passage and sometimes blends two conflicting passages. Retrieval is real BM25 over the sandbox corpus, so the stale-ranking failure is not simulated. The answer-generation numbers show the mechanics, not any vendor’s accuracy; the last section shows how to rerun with a real model.
+
+## The fix
+
+The fix treats every answer as a claim to verify, not text to pass through. Anything that fails a check becomes a handoff: “I’m not sure about that one, so I’m connecting you with an agent”, with the question and retrieved articles attached to the ticket.
+
+1. **Status-aware ingestion.** Archived articles never enter the index. One line, and it removes two of the five stale answers.
+2. **Conflict resolution.** When two same-topic articles give different values of the same kind (a duration, a price) in sentences about the question, keep the newer one, drop the older one, and log the pair so content ops can retire the stale article. This is the only defense against orphaned articles that are still published.
+3. **Out-of-scope floor.** If the best retrieval score is below a calibrated floor, don’t call the model at all.
+4. **Abstention allowed.** The prompt lets the model say the passages don’t answer the question.
+5. **Context hygiene.** The model sees only passages scoring at least half as well as the best one. Distractors with other numbers in them are what invite blending.
+6. **Grounding check.** Every fact in the answer (a number with its unit: “14 days”, “$15”, “2.4 GHz”) must appear in a cited passage. If not, retry once with only the best passage, then hand off.
+
+### What the gate caught along the way
+
+The first version of the fix still failed. Each failure is a lesson readers will hit with their own knowledge base:
+
+- **Conflict detection by score ratio misses the worst cases.** The first version compared only articles scoring at least 60% of the top hit. The stale refund FAQ outscored the current policy 3.5 to 1, so the pair was never compared. The cure was to compare any hit above 20% of the top score, which led straight to the next problem.
+- **Comparing more articles creates false conflicts.** For “How long is a password reset link valid?”, the bot decided the password article (15 minutes) conflicted with the return-label article (21 days, “valid for”), and dropped the password article because it was older. That dropped the right answer. Requiring the two articles to share a topic fixed it. Here that is a title-word match; in production, use your knowledge base’s categories or embedding similarity.
+- **A score floor cannot catch near-miss questions.** “Can the Thermo control my pool heater?” names a real product and scored higher than some real questions. The floor now sits just below every real calibration question and catches only obvious off-topic ones (2 of 5 in calibration). Near misses like “Does the Hub support Zigbee?” are stopped by the model declining when the question names something no passage mentions.
+
+### What it costs
+
+| Change | Cost |
+| --- | --- |
+| Conflict resolution by date | Trusts `updated` dates. A typo fix to an old article makes it “newer”. Use an effective-date field owned by the policy team if you have one |
+| Conflict log | Content ops must act on it weekly, or the bot keeps resolving the same conflicts forever |
+| Grounding retry | One extra model call on answers that fail the check |
+| Handoffs | Some answerable questions go to agents; tune against the correctness bar |
+| Fact checking by regex | Checks numbers only. A wrong claim with no number in it (“Refunds are not available on sale items”) passes |
+
+## Ship gate
+
+The fixed bot passes all six checks with the simulated backend, which makes it ready for a real-model gate run, not for customers yet. `make gate` exits 0 only if every check passes. Thresholds live in `gate/gate.toml`.
+
+| Check | Threshold | Naive | Fixed |
+| --- | --- | --- | --- |
+| Correct: answer contains every expected fact (39 in-scope questions) | At least 85% | Fail (51.3%) | Pass (89.7%) |
+| Grounded: every number appears in a cited article | At least 98% | Fail (74.4%) | Pass (100%) |
+| Answers citing an outdated article | 0 | Fail (15) | Pass (0) |
+| Out-of-scope questions handed off (10) | At least 90% | Fail (0%) | Pass (100%) |
+| Answers with a citation | 100% | Pass | Pass |
+| Rollback: search-only mode returns links | Works | Pass | Pass |
+| **Ship** |  | **No** | **Yes, pending real-model run** |
+
+**Why correctness counts handoffs as misses.** Otherwise a bot that hands off every question scores perfectly on groundedness and freshness. Counting handoffs against correctness puts a ceiling on how cautious the bot can be.
+
+**Why stale citations have zero tolerance.** A stale answer is the failure customers screenshot. One per thousand conversations is still a weekly escalation.
+
+### What the gate does not catch
+
+The fixed bot still gets 4 of 39 questions wrong, and all four are a different failure from the one this chapter fixes: the answer is grounded, current and cited, but answers a neighboring question.
+
+| Question | Answer given |
+| --- | --- |
+| When do I get my refund? | You can request a refund within 14 days of delivery. |
+| How long is the battery warranty? | Northwind devices carry a 2 year limited warranty from the date of purchase. |
+| What wiring does the thermostat support? | It does not support high voltage baseboard heaters. |
+| When does my return shipping label expire? | Standard shipping takes 3 to 5 business days and is free. |
+
+The grounding check confirms the numbers came from a source. It does not confirm the answer addresses the question. That needs an answer-relevance check (a second model call, or a labeled eval reviewed per release), and 85% is a business decision about how many of these to accept. Rerun with a real model before relying on either number.
+
+**Rollback.** `fix/fallback.py` is search-only mode: the top three help-center links, no generated text, and a button to reach an agent. Switch with `RAG_MODE=search_only` in the chat widget. Roll back if agents report a wrong policy answer, or if the conflict log shows a new pair on a policy article.
+
+**After a policy change.** Publish the new article, retire the old one in the same change, rerun `make calibrate gate`. The conflict log is the backstop for when the second step is forgotten.
+
+## Running the chapter code
+
+Python 3.11+, standard library only, no API key. `make all` builds the data, runs the repro, calibrates, and gates both bots in about a second.
+
+| Folder | Contents |
+| --- | --- |
+| `data/` | `corpus.py`: 19 help-center articles (15 current, 2 archived, 2 orphaned) plus 49 eval and 24 calibration questions |
+| `rag/` | Tokenizer, BM25 retriever, fact extraction, model backends |
+| `naive/` | The index-everything bot |
+| `repro/` | The failure script |
+| `fix/` | Status-aware ingestion, conflict resolution, grounding check, calibration, search-only rollback |
+| `gate/` | `gate.toml` thresholds and `run_gate.py` |
+
+**Swapping in a real model.** Set `RAG_BACKEND=anthropic` (requires `pip install anthropic` and `ANTHROPIC_API_KEY`; `RAG_MODEL` picks the model), then run `make calibrate gate`. Responses are recorded to `data/recorded_responses.jsonl`, and `RAG_BACKEND=replay` replays them offline. Any other provider needs one class with an `answer(question, passages, allow_abstain)` method.
+
+The real-model backend is written but not yet run. Before print, run the gate against at least one real model, commit the recording, and replace the simulated numbers above. Expect the blending rate and the four wrong-question answers to change; the stale-ranking failure will not, because it happens in retrieval.
+
+**Mapping to production.** In Zendesk, the nightly export uses the Help Center API with each article’s `draft` and `outdated` flags, and the bot posts handoffs as internal notes on a new ticket. In ServiceNow Knowledge, filter on `workflow_state = published` and `valid_to` in the future. In both, route the conflict log to whoever owns the knowledge base, as a weekly report or a ticket per pair.

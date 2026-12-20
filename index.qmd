@@ -1,0 +1,22 @@
+# Preface {.unnumbered}
+
+*A practical guide to designing, evaluating, and operating enterprise AI integrations.*
+
+LLM-powered features can look convincing in a demonstration and fail when business conditions change. This book studies those failures through fictional enterprise scenarios, reproducible experiments, and architecture patterns that help engineers make better production decisions.
+
+Each chapter begins with a measurable business problem, examines a straightforward implementation, reproduces a realistic failure, and explores controls, evaluation gates, operational trade-offs, and rollback.
+
+## Chapters
+
+| Chapter | Scenario | Focus |
+| --- | --- | --- |
+| [01 — AI-Powered Ticket Triage and Routing](chapters/01-ticket-triage.qmd) | Customer support automation | Unfamiliar inputs, model agreement, novelty detection, human escalation |
+| [02 — RAG Answer Bot over the Help Center](chapters/02-rag-help-center.qmd) | Knowledge-grounded support | Stale content, retrieval conflicts, grounding checks, abstention |
+
+## About this edition
+
+This is a work in progress toward 50 scenarios. The current chapters describe offline experiments with simulated model backends and synthetic data. Real-model validation is pending, and individual chapters identify the limitations of their experiments. The public book includes the chapter text, diagrams and illustrative snippets. References to the companion implementation describe its current structure and commands; its source repository is private at this stage.
+
+## About the author
+
+Laxmi Raj Prodduturi is an engineering leader and hands-on AI architect with experience building and scaling enterprise SaaS platforms, distributed systems, and generative AI solutions.

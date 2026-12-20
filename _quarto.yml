@@ -1,0 +1,29 @@
+project:
+  type: book
+  output-dir: _book
+
+book:
+  title: "Enterprise AI Integrations"
+  subtitle: "50 Production Scenarios for Developers and Tech Leads"
+  author: "Laxmi Raj Prodduturi"
+  site-url: https://laxmiraj-prodduturi.github.io/enterprise-ai-integrations-book/
+  repo-url: https://github.com/laxmiraj-prodduturi/enterprise-ai-integrations-book
+  repo-actions: [source, issue]
+  chapters:
+    - index.qmd
+    - chapters/01-ticket-triage.qmd
+    - chapters/02-rag-help-center.qmd
+  sidebar:
+    style: docked
+    search: true
+
+format:
+  html:
+    theme: [cosmo, styles.scss]
+    toc: true
+    toc-depth: 3
+    number-sections: false
+    code-copy: true
+    code-overflow: wrap
+    link-external-newwindow: true
+    page-layout: article
